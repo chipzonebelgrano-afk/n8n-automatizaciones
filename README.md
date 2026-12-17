@@ -13,6 +13,8 @@ tiene que ver el dueño.
 
 Los archivos para importar en n8n están en [`workflows/`](workflows). Probados con n8n 2.50.
 
+🎬 [Video de 1:30 con las tres andando](capturas/video-demo.mp4) (datos de ejemplo).
+
 ---
 
 ## 1. Remito por foto → IA → planilla
