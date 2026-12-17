@@ -1,0 +1,704 @@
+{
+  "name": "Remito por foto → IA → Google Sheets",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Remito por foto → IA → planilla\n\nMandás la foto (o el PDF) del remito de un proveedor por Telegram. Gemini lee repuesto, proveedor, fecha, monto y garantía; el código valida cada dato (lo dudoso queda vacío, nunca inventado), saca CUIT y DNI, evita cargar dos veces la misma foto y lo guarda en Google Sheets. Te contesta qué guardó y qué falta.\n\n**Para usarlo:** credenciales de Telegram, Google Gemini y Google Sheets; en *Configuración* tu chat de Telegram y el ID de la planilla. La planilla tiene una pestaña *Remitos* con las columnas Cargado, Fecha del remito, Proveedor, Repuesto, Monto, Garantía (meses), Número, No se lee, Archivo.",
+        "width": 460,
+        "height": 420
+      },
+      "id": "09ea3a81-bd73-529d-b278-ccac0c933b85",
+      "name": "Nota 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "cfe04528-ac57-51a3-b772-a24d3b7fa65e",
+      "name": "Llega por Telegram",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "a86ae937-da45-5453-9815-b72f9d39ecab"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3c7e9a2e-5192-5877-bfa0-02c75d45cdbe",
+              "name": "chat_autorizado",
+              "value": "TU_CHAT_ID_DE_TELEGRAM",
+              "type": "string"
+            },
+            {
+              "id": "da18e73d-6572-50b2-89b0-4a3887fcc159",
+              "name": "planilla_id",
+              "value": "ID_DE_TU_GOOGLE_SHEET",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "55b1d830-9c94-5717-be32-ac8af7a21451",
+      "name": "Configuración",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Modo: una vez por cada mensaje. Decide qué hacer con lo que llegó por Telegram.\n// Solo se aceptan mensajes del chat autorizado (el del dueño): nadie más puede cargar remitos.\nconst cfg = $('Configuración').item.json;\nconst m = $json.message || {};\nconst chatId = String(m.chat?.id ?? '');\n\nif (!cfg.chat_autorizado || chatId !== String(cfg.chat_autorizado)) {\n  return { json: { accion: 'ignorar', chat_id: chatId } };\n}\n\nlet archivo = null;\nif (Array.isArray(m.photo) && m.photo.length) {\n  // Telegram manda la misma foto en varios tamaños: la última es la más grande.\n  const f = m.photo[m.photo.length - 1];\n  archivo = { file_id: f.file_id, file_unique_id: f.file_unique_id, tipo: 'imagen', mime: 'image/jpeg' };\n} else if (m.document) {\n  const mime = m.document.mime_type || '';\n  if (mime === 'application/pdf') {\n    archivo = { file_id: m.document.file_id, file_unique_id: m.document.file_unique_id, tipo: 'pdf', mime };\n  } else if (mime.startsWith('image/')) {\n    archivo = { file_id: m.document.file_id, file_unique_id: m.document.file_unique_id, tipo: 'imagen', mime };\n  }\n}\n\nif (!archivo) {\n  return { json: { accion: 'pedir_foto', chat_id: chatId } };\n}\nreturn { json: { accion: 'leer', chat_id: chatId, mensaje_id: m.message_id, texto: m.caption || '', ...archivo } };\n"
+      },
+      "id": "121bc3a5-dc09-537b-aca0-c0e9409eb45d",
+      "name": "Preparar archivo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "f00139a7-46e2-5177-984a-49fe0620c367",
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "leer",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Foto o PDF"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c621c068-ad85-5fbf-b157-26485ff7964b",
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "pedir_foto",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Otra cosa"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8620cec9-ec5c-5ac3-8617-1df37320d6aa",
+      "name": "¿Qué llegó?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Configuración').item.json.planilla_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Remitos",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Archivo",
+              "lookupValue": "={{ $json.file_unique_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "bd90874b-dfcd-5792-8a0a-b521bc1969af",
+      "name": "¿Ya estaba cargado?",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        900,
+        -100
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6c19fb00-1803-504f-9688-7159aafb1b9a",
+              "leftValue": "={{ $json.Archivo }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "3a2e4918-fa39-536b-a501-191579837c59",
+      "name": "¿Repetido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Preparar archivo').item.json.chat_id }}",
+        "text": "Ese remito ya estaba cargado en la planilla 👍",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5126f451-e220-5b6f-9736-487f5d6b94fa",
+      "name": "Avisar: ya estaba",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1340,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $('Preparar archivo').item.json.file_id }}",
+        "additionalFields": {}
+      },
+      "id": "3f54ec97-04c1-5830-b847-a3796d8eca1d",
+      "name": "Bajar el archivo",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1340,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "92e9f231-bc46-5481-a513-16b8aa764c4c",
+              "leftValue": "={{ $('Preparar archivo').item.json.tipo }}",
+              "rightValue": "pdf",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "c6ec2929-3e5f-573b-ac83-0fdd62e27700",
+      "name": "¿Es PDF?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "image",
+        "operation": "analyze",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.5-flash",
+          "mode": "id"
+        },
+        "text": "Es la foto o el PDF de un remito o factura de un proveedor de repuestos de un taller. Devolvé SOLO un JSON con: es_remito (true/false), repuesto (qué se compró), proveedor (nombre del comercio), fecha (AAAA-MM-DD), monto (total en pesos, solo el número), garantia_meses (número o null), numero (número de remito o factura), ilegibles (lista con los campos que figuran pero no se leen). Lo que no figura va null: no adivines. Nunca copies CUIT, CUIL, DNI ni domicilios.",
+        "inputType": "binary",
+        "binaryPropertyName": "data",
+        "options": {
+          "maxOutputTokens": 800
+        }
+      },
+      "id": "a8d34fcf-11fc-580a-871d-71d62f385b5f",
+      "name": "Leer la foto con Gemini",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1780,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "document",
+        "operation": "analyze",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.5-flash",
+          "mode": "id"
+        },
+        "text": "Es la foto o el PDF de un remito o factura de un proveedor de repuestos de un taller. Devolvé SOLO un JSON con: es_remito (true/false), repuesto (qué se compró), proveedor (nombre del comercio), fecha (AAAA-MM-DD), monto (total en pesos, solo el número), garantia_meses (número o null), numero (número de remito o factura), ilegibles (lista con los campos que figuran pero no se leen). Lo que no figura va null: no adivines. Nunca copies CUIT, CUIL, DNI ni domicilios.",
+        "inputType": "binary",
+        "binaryPropertyName": "data",
+        "options": {
+          "maxOutputTokens": 800
+        }
+      },
+      "id": "b7426b0e-8db2-51e1-87a4-b2bf5e0264cd",
+      "name": "Leer el PDF con Gemini",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1780,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Modo: una vez por cada remito. La IA propone, el código decide:\n// cada dato se valida y lo que no es válido queda vacío (nunca adivinado).\n// CUIT, CUIL y DNI no se guardan nunca, aunque figuren en el papel.\nconst crudo = $json.content?.parts?.map(p => p.text || '').join('') ?? '';\nconst prep = $('Preparar archivo').item.json;\nconst hoy = $now.setZone('America/Argentina/Buenos_Aires').toISODate();\n\nfunction leerJson(t) {\n  t = String(t || '').trim().replace(/^```(?:json)?\\s*|\\s*```$/g, '');\n  try { return JSON.parse(t); } catch (e) {}\n  const m = t.match(/\\{[\\s\\S]*\\}/);\n  if (m) { try { return JSON.parse(m[0]); } catch (e) {} }\n  return null;\n}\n\nconst CUIT = /\\b\\d{2}[-. ]?\\d{7,8}[-. ]?\\d\\b|\\b\\d{1,2}\\.?\\d{3}\\.?\\d{3}\\b/g;\nfunction sinDatosPersonales(v, max) {\n  if (v === null || v === undefined || v === '') return '';\n  let t = String(v).replace(/\\s+/g, ' ').trim();\n  t = t.replace(CUIT, '').replace(/\\b(cuit|cuil|dni)\\b\\s*:?/gi, '');\n  t = t.replace(/\\s{2,}/g, ' ').replace(/^[\\s\\-,:;]+|[\\s\\-,:;]+$/g, '');\n  return t.slice(0, max);\n}\n\nconst d = leerJson(crudo);\nif (!d) {\n  return { json: { es_remito: false, motivo: 'La IA no devolvió datos legibles', chat_id: prep.chat_id } };\n}\n\nconst out = { es_remito: Boolean(d.es_remito) };\nout.repuesto = sinDatosPersonales(d.repuesto, 200);\nout.proveedor = sinDatosPersonales(d.proveedor, 120);\nconst numero = String(d.numero ?? '').replace(/\\s+/g, ' ').trim().slice(0, 40);\nout.numero = numero && !/^\\d{2}[-. ]?\\d{7,8}[-. ]?\\d$/.test(numero) ? numero : '';\n\nconst f = String(d.fecha ?? '').slice(0, 10);\nout.fecha = /^\\d{4}-\\d{2}-\\d{2}$/.test(f) && f <= hoy && f >= '2000-01-01' && !isNaN(Date.parse(f)) ? f : '';\n\nconst monto = Math.round(Number(d.monto));\nout.monto = Number.isFinite(monto) && monto > 0 && monto <= 50000000 ? monto : '';\n\nconst g = parseInt(d.garantia_meses, 10);\nout.garantia_meses = Number.isInteger(g) && g >= 1 && g <= 60 ? g : '';\n\nconst CAMPOS = { repuesto: 'qué repuesto es', proveedor: 'el proveedor', fecha: 'la fecha', monto: 'el monto', garantia_meses: 'la garantía' };\nconst ilegibles = Array.isArray(d.ilegibles) ? d.ilegibles : [];\nout.no_se_lee = Object.keys(CAMPOS).filter(c => ilegibles.includes(c) && out[c] === '').map(c => CAMPOS[c]);\nout.falta = Object.keys(CAMPOS).filter(c => out[c] === '' && !ilegibles.includes(c)).map(c => CAMPOS[c]);\n\nreturn { json: { ...out, chat_id: prep.chat_id, archivo: prep.file_unique_id, tipo: prep.tipo } };\n"
+      },
+      "id": "9ca7a48f-989d-5507-ae02-b796e304266a",
+      "name": "Validar lectura",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ad0bbcc1-a35e-5841-bf26-fa754ca8cbbf",
+              "leftValue": "={{ $json.es_remito }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "a9cdb0f4-4f99-50b1-a399-364cc14ad2ef",
+      "name": "¿Es un remito?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2220,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Modo: una vez por cada remito. Arma la fila con los nombres de columna de la planilla.\nconst r = $json;\nreturn { json: {\n  'Cargado': $now.setZone('America/Argentina/Buenos_Aires').toFormat('yyyy-MM-dd HH:mm'),\n  'Fecha del remito': r.fecha,\n  'Proveedor': r.proveedor,\n  'Repuesto': r.repuesto,\n  'Monto': r.monto,\n  'Garantía (meses)': r.garantia_meses,\n  'Número': r.numero,\n  'No se lee': r.no_se_lee.join(', '),\n  'Archivo': r.archivo,\n} };\n"
+      },
+      "id": "ef59b2fc-98dd-57fc-99a8-5ddf51dd8129",
+      "name": "Armar fila",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2440,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Configuración').item.json.planilla_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Remitos",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "d40d1dc1-d22f-5614-ac46-366b39c87eab",
+      "name": "Guardar en la planilla",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2660,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Modo: una vez por cada remito. El mensaje de confirmación para Telegram.\nconst r = $('Validar lectura').item.json;\nconst pesos = n => n === '' ? '' : '$' + Number(n).toLocaleString('es-AR');\nconst lineas = [\n  '✅ Remito guardado en la planilla',\n  r.repuesto && `• Repuesto: ${r.repuesto}`,\n  r.proveedor && `• Proveedor: ${r.proveedor}`,\n  r.fecha && `• Fecha: ${r.fecha.split('-').reverse().join('/')}`,\n  r.monto !== '' && `• Monto: ${pesos(r.monto)}`,\n  r.garantia_meses !== '' && `• Garantía: ${r.garantia_meses} ${r.garantia_meses === 1 ? 'mes' : 'meses'}`,\n  r.numero && `• N.º: ${r.numero}`,\n].filter(Boolean);\nif (r.no_se_lee.length) lineas.push('', `⚠️ No se lee: ${r.no_se_lee.join(', ')}. Completalo a mano en la planilla.`);\nif (r.falta.length) lineas.push('', `ℹ️ No figura: ${r.falta.join(', ')}.`);\nreturn { json: { chat_id: r.chat_id, texto: lineas.join('\\n') } };\n"
+      },
+      "id": "0aedc32f-1c9f-5c71-9646-c50609ee089b",
+      "name": "Armar respuesta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "2e4153c1-858e-52e9-a610-dff30e24823f",
+      "name": "Contar qué guardó",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3100,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "No me pareció un remito o factura. Mandame la foto del remito completo, derecho y con luz.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "3cc7bed1-00c3-512d-ac60-c5b9f0cdcc2d",
+      "name": "Avisar: no es remito",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2440,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "Mandame la foto o el PDF del remito y lo cargo en la planilla 📄",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "31a3a466-a910-56f3-9006-f4e01fcc31e1",
+      "name": "Pedir la foto",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Llega por Telegram": {
+      "main": [
+        [
+          {
+            "node": "Configuración",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuración": {
+      "main": [
+        [
+          {
+            "node": "Preparar archivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar archivo": {
+      "main": [
+        [
+          {
+            "node": "¿Qué llegó?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Ya estaba cargado?": {
+      "main": [
+        [
+          {
+            "node": "¿Repetido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bajar el archivo": {
+      "main": [
+        [
+          {
+            "node": "¿Es PDF?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer la foto con Gemini": {
+      "main": [
+        [
+          {
+            "node": "Validar lectura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer el PDF con Gemini": {
+      "main": [
+        [
+          {
+            "node": "Validar lectura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar lectura": {
+      "main": [
+        [
+          {
+            "node": "¿Es un remito?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar fila": {
+      "main": [
+        [
+          {
+            "node": "Guardar en la planilla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar en la planilla": {
+      "main": [
+        [
+          {
+            "node": "Armar respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar respuesta": {
+      "main": [
+        [
+          {
+            "node": "Contar qué guardó",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Qué llegó?": {
+      "main": [
+        [
+          {
+            "node": "¿Ya estaba cargado?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pedir la foto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Repetido?": {
+      "main": [
+        [
+          {
+            "node": "Avisar: ya estaba",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Bajar el archivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es PDF?": {
+      "main": [
+        [
+          {
+            "node": "Leer el PDF con Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Leer la foto con Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es un remito?": {
+      "main": [
+        [
+          {
+            "node": "Armar fila",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Avisar: no es remito",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Argentina/Buenos_Aires"
+  },
+  "pinData": {},
+  "active": false,
+  "id": "3ad60063a66852",
+  "tags": [
+    {
+      "name": "IA"
+    },
+    {
+      "name": "Telegram"
+    },
+    {
+      "name": "Google Sheets"
+    },
+    {
+      "name": "Gemini"
+    }
+  ]
+}

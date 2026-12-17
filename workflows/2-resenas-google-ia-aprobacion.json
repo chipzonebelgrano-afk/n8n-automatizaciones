@@ -1,0 +1,526 @@
+{
+  "name": "Reseñas de Google con IA y aprobación por Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Reseñas de Google con IA y aprobación\n\nCada reseña nueva del Perfil de Empresa la lee Gemini y propone una respuesta cálida. El código decide: las de 4 y 5 estrellas sin nada raro se publican solas y te avisa qué puso; las de 1 a 3, las que hablan de plata, plazos o garantía, o las que la IA marcó, te llegan por Telegram con botones **Publicar / No publicar**.\n\n**Para usarlo:** credenciales de Google Business Profile, Gemini y Telegram; elegí cuenta y local en el disparador y en los dos nodos *Publicar*; en *Configuración*, el nombre del negocio, la firma, tu chat y el modo (`auto` o `propone`).",
+        "width": 460,
+        "height": 400
+      },
+      "id": "ec87d8d8-5f47-541f-8d10-f09cd9e699f5",
+      "name": "Nota 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 15,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "event": "reviewAdded",
+        "account": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "location": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        }
+      },
+      "id": "5c6fbde3-6e10-5d8b-9916-83acbb66f01b",
+      "name": "Reseña nueva en Google",
+      "type": "n8n-nodes-base.googleBusinessProfileTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "408bc203-94b0-5565-91f4-1783413cfac5",
+              "name": "negocio",
+              "value": "Tu Taller",
+              "type": "string"
+            },
+            {
+              "id": "1c166f45-04e2-5da8-84e8-e11e3dbc78dc",
+              "name": "firma",
+              "value": "Equipo de Tu Taller",
+              "type": "string"
+            },
+            {
+              "id": "b219c7cc-cae3-59b0-9580-0a905fefd1fe",
+              "name": "chat_dueno",
+              "value": "TU_CHAT_ID_DE_TELEGRAM",
+              "type": "string"
+            },
+            {
+              "id": "ab4f81de-ad19-5c76-a2ab-564e30c75f68",
+              "name": "modo",
+              "value": "auto",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "b4158812-2147-552b-bf62-4831409d1b56",
+      "name": "Configuración",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Modo: una vez por cada reseña nueva. Deja los datos listos para la IA.\nconst ESTRELLAS = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };\nconst r = $json;\nconst estrellas = ESTRELLAS[r.starRating] || 0;\nconst autor = r.reviewer?.isAnonymous ? '' : (r.reviewer?.displayName || '');\nreturn { json: {\n  review_name: r.name,                      // accounts/…/locations/…/reviews/…\n  estrellas,\n  autor,\n  nombre: autor.split(' ')[0] || '',\n  texto: (r.comment || '').replace(/\\(Translated by Google\\)[\\s\\S]*$/i, '').trim(),\n  ya_respondida: Boolean(r.reviewReply?.comment),\n} };\n"
+      },
+      "id": "78883013-7089-52d4-81b2-2b968f5b45c7",
+      "name": "Preparar reseña",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.5-flash",
+          "mode": "id"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Reseña de {{ $json.autor || 'un cliente anónimo' }}, {{ $json.estrellas }} estrellas:\n«{{ $json.texto || '(solo puso las estrellas)' }}»"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "options": {
+          "systemMessage": "=Sos quien contesta las reseñas de Google de {{ $('Configuración').item.json.negocio }}, un servicio técnico. Tono cálido y cercano, en español rioplatense, sin sonar a robot. Máximo 45 palabras. Agradecé por el nombre si lo hay y mencioná algo concreto de lo que contó. Nunca prometas devoluciones, descuentos, plazos ni garantías, y no des precios. Si la reseña es negativa: pedí disculpas sin discutir e invitá a escribir por privado para resolverlo. Terminá con la firma: {{ $('Configuración').item.json.firma }}. Si hay algo que el dueño tiene que mirar (una queja concreta, un reclamo, algo raro), explicalo en para_el_dueno; si no, dejalo vacío. Devolvé solo JSON: {\"respuesta\": \"...\", \"para_el_dueno\": \"...\"}.",
+          "temperature": 0.3
+        }
+      },
+      "id": "1c320580-4f2f-54b6-8740-8e1c5f67b27e",
+      "name": "Proponer respuesta con Gemini",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Modo: una vez por cada reseña. La IA propone la respuesta; el código decide si sale sola.\n// Sale sola solo si: 4 o 5 estrellas, la IA no marcó nada para el dueño, no promete,\n// no habla de plata ni de plazos, y es corta. Todo lo demás espera la aprobación del dueño.\nconst cfg = $('Configuración').item.json;\nconst r = $('Preparar reseña').item.json;\nconst crudo = $json.content?.parts?.map(p => p.text || '').join('') ?? '';\nconst MAX_PALABRAS = 60;\n\nfunction leerJson(t) {\n  t = String(t || '').trim().replace(/^```(?:json)?\\s*|\\s*```$/g, '');\n  try { return JSON.parse(t); } catch (e) {}\n  const m = t.match(/\\{[\\s\\S]*\\}/);\n  if (m) { try { return JSON.parse(m[0]); } catch (e) {} }\n  return null;\n}\n\n// Lo que una respuesta pública no puede decir sin que lo vea el dueño.\nconst RIESGOS = [\n  [/\\$\\s?\\d|\\d+\\s?(pesos|usd|d[oó]lares)/i, 'habla de plata'],\n  [/\\b(devolu|reembols|reintegr|te devolvemos|sin cargo|gratis|descuento|bonific)/i, 'promete algo'],\n  [/\\b(\\d+\\s?(d[ií]as|horas|semanas)|ma[nñ]ana mismo|en el d[ií]a)\\b/i, 'promete un plazo'],\n  [/\\b(garant[ií]a)\\b/i, 'habla de garantía'],\n  [/https?:\\/\\/|www\\.|@\\w/i, 'tiene un link o una cuenta'],\n  [/\\b\\d{6,}\\b/, 'tiene un número largo'],\n];\n\nconst a = leerJson(crudo) || {};\nlet respuesta = String(a.respuesta || '').trim();\nconst paraElDueno = String(a.para_el_dueno || '').trim();\nlet fija = false;\n\nif (!respuesta && r.estrellas >= 4) {\n  // La IA falló: para las buenas hay una respuesta fija, pero igual la aprueba el dueño.\n  respuesta = `¡Muchas gracias${r.nombre ? ', ' + r.nombre : ''}! Nos alegra mucho que te haya ido bien. Acá estamos para lo que necesites. ${cfg.firma}`;\n  fija = true;\n}\n\nlet motivo = '';\nif (r.ya_respondida) motivo = 'ya tiene respuesta';\nelse if (!respuesta) motivo = 'la IA no armó respuesta';\nelse if (fija) motivo = 'la IA falló y es la respuesta fija';\nelse if (r.estrellas < 4) motivo = r.estrellas ? `es de ${r.estrellas} estrella${r.estrellas > 1 ? 's' : ''}` : 'no tiene estrellas';\nelse if (paraElDueno) motivo = paraElDueno;\nelse if (respuesta.split(/\\s+/).length > MAX_PALABRAS) motivo = 'la respuesta salió larga';\nelse if (cfg.modo !== 'auto') motivo = 'el modo es «solo propone»';\nelse {\n  for (const [re, porque] of RIESGOS) { if (re.test(respuesta)) { motivo = porque; break; } }\n}\n\nreturn { json: { ...r, respuesta, sale_sola: motivo === '', motivo, chat_dueno: cfg.chat_dueno } };\n"
+      },
+      "id": "43e8ca7c-10b1-5f6d-b6e7-d49e5e97d195",
+      "name": "Decidir si sale sola",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "fa0062bb-2063-5e8a-b1e6-b3ac01d45add",
+              "leftValue": "={{ $json.sale_sola }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "08b04f61-f278-5051-aad7-3afce2620567",
+      "name": "¿Sale sola?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "review",
+        "operation": "reply",
+        "account": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "location": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "review": {
+          "__rl": true,
+          "value": "={{ $json.review_name }}",
+          "mode": "name"
+        },
+        "reply": "={{ $json.respuesta }}"
+      },
+      "id": "e246dda8-95c8-5b53-89c6-056227a9c21b",
+      "name": "Publicar respuesta",
+      "type": "n8n-nodes-base.googleBusinessProfile",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Decidir si sale sola').item.json.chat_dueno }}",
+        "text": "=🗣️ Reseña nueva de {{ $('Decidir si sale sola').item.json.autor || 'alguien (anónimo)' }}: {{ '⭐'.repeat($('Decidir si sale sola').item.json.estrellas) }}\n«{{ $('Decidir si sale sola').item.json.texto || '(solo puso las estrellas)' }}»\n\n🤖 Le contesté solo:\n{{ $('Decidir si sale sola').item.json.respuesta }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0a76a23a-894b-51e3-8dfc-8387ccac35a5",
+      "name": "Avisar qué publicó",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1560,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $json.chat_dueno }}",
+        "message": "=🗣️ Reseña de {{ $json.autor || 'alguien (anónimo)' }}: {{ '⭐'.repeat($json.estrellas) }}\n«{{ $json.texto || '(solo puso las estrellas)' }}»\n\n✍️ Respuesta propuesta:\n{{ $json.respuesta || '(la IA no pudo armarla)' }}\n\n🤖 No la publico sola: {{ $json.motivo }}.",
+        "responseType": "approval",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Publicar",
+            "disapproveLabel": "No publicar"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 3,
+              "resumeUnit": "days"
+            }
+          }
+        }
+      },
+      "id": "71c6efdb-645d-54c4-9588-c32d8f7bfe95",
+      "name": "Pedir aprobación",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1340,
+        120
+      ],
+      "webhookId": "637be714-3c58-52be-86e7-116709c491ed"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c54bfd5e-f76e-5b80-961b-bc941e9673f2",
+              "leftValue": "={{ $json.data.approved }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "fd4b2b6f-860f-506b-9d9d-706ab9bf9994",
+              "leftValue": "={{ $('Decidir si sale sola').item.json.respuesta }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "d3d4ea81-166b-547a-a235-d5291ae4af83",
+      "name": "¿La aprobó?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "review",
+        "operation": "reply",
+        "account": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "location": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "review": {
+          "__rl": true,
+          "value": "={{ $('Decidir si sale sola').item.json.review_name }}",
+          "mode": "name"
+        },
+        "reply": "={{ $('Decidir si sale sola').item.json.respuesta }}"
+      },
+      "id": "328c0699-da6c-50df-9c1c-b8898944acb7",
+      "name": "Publicar la aprobada",
+      "type": "n8n-nodes-base.googleBusinessProfile",
+      "typeVersion": 1,
+      "position": [
+        1780,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Decidir si sale sola').item.json.chat_dueno }}",
+        "text": "✅ Publicada en Google.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "bd4d9dfa-3a59-5182-bd66-674d7f06d568",
+      "name": "Confirmar publicada",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2000,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Decidir si sale sola').item.json.chat_dueno }}",
+        "text": "Listo, no la publiqué. Si querés contestarla con otras palabras, hacelo desde tu Perfil de Google.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "59f9cf60-0b4a-520c-a72d-a3f2cd7d781b",
+      "name": "Avisar: quedó sin publicar",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1780,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "Reseña nueva en Google": {
+      "main": [
+        [
+          {
+            "node": "Configuración",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuración": {
+      "main": [
+        [
+          {
+            "node": "Preparar reseña",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar reseña": {
+      "main": [
+        [
+          {
+            "node": "Proponer respuesta con Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proponer respuesta con Gemini": {
+      "main": [
+        [
+          {
+            "node": "Decidir si sale sola",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decidir si sale sola": {
+      "main": [
+        [
+          {
+            "node": "¿Sale sola?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publicar respuesta": {
+      "main": [
+        [
+          {
+            "node": "Avisar qué publicó",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pedir aprobación": {
+      "main": [
+        [
+          {
+            "node": "¿La aprobó?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publicar la aprobada": {
+      "main": [
+        [
+          {
+            "node": "Confirmar publicada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Sale sola?": {
+      "main": [
+        [
+          {
+            "node": "Publicar respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pedir aprobación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿La aprobó?": {
+      "main": [
+        [
+          {
+            "node": "Publicar la aprobada",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Avisar: quedó sin publicar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Argentina/Buenos_Aires"
+  },
+  "pinData": {},
+  "active": false,
+  "id": "50f9ab6af43753",
+  "tags": [
+    {
+      "name": "IA"
+    },
+    {
+      "name": "Google Business Profile"
+    },
+    {
+      "name": "Telegram"
+    },
+    {
+      "name": "Gemini"
+    }
+  ]
+}

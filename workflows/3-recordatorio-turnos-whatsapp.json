@@ -1,0 +1,852 @@
+{
+  "name": "Recordatorio de turnos por WhatsApp con confirmación",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Recordatorio de turnos por WhatsApp\n\n**Arriba:** todos los días a las 10, lee los turnos de mañana en Google Calendar y le manda a cada cliente la plantilla aprobada de WhatsApp con su nombre, el día y la hora. Anota cada envío en Google Sheets.\n\n**Abajo:** cuando el cliente contesta, entiende si confirma o quiere cambiar. Si confirma, marca el turno con ✅ en el calendario y le agradece; si quiere cambiar, le contesta y te avisa por Telegram.\n\n**Para usarlo:** WhatsApp Cloud API (Meta) con una plantilla `recordatorio_turno` aprobada con 3 variables (nombre, día, hora) y botones «Confirmo» / «Reprogramar»; Google Calendar, Sheets (pestaña *Recordatorios*) y Telegram. En la descripción del evento va «Tel: 11 5555-0202».",
+        "width": 480,
+        "height": 460
+      },
+      "id": "2987fc19-eb93-5c9c-ad99-aaab72ca0958",
+      "name": "Nota 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -600,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 10
+            }
+          ]
+        }
+      },
+      "id": "1fceef05-38df-59de-9b87-6a8115041bd8",
+      "name": "Todos los días a las 10",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "da18e73d-6572-50b2-89b0-4a3887fcc159",
+              "name": "planilla_id",
+              "value": "ID_DE_TU_GOOGLE_SHEET",
+              "type": "string"
+            },
+            {
+              "id": "6bf78c00-9285-5346-bd13-13b045f27ca4",
+              "name": "plantilla",
+              "value": "recordatorio_turno|es_AR",
+              "type": "string"
+            },
+            {
+              "id": "b219c7cc-cae3-59b0-9580-0a905fefd1fe",
+              "name": "chat_dueno",
+              "value": "TU_CHAT_ID_DE_TELEGRAM",
+              "type": "string"
+            },
+            {
+              "id": "2f1d9013-391c-51c1-bc56-e108a35bec42",
+              "name": "zona_horaria",
+              "value": "America/Argentina/Buenos_Aires",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "4c57ca67-b036-5eec-99ac-01b0ed697b8e",
+      "name": "Configuración",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $now.setZone($json.zona_horaria).plus({ days: 1 }).startOf('day') }}",
+        "timeMax": "={{ $now.setZone($json.zona_horaria).plus({ days: 1 }).endOf('day') }}",
+        "options": {
+          "singleEvents": true,
+          "orderBy": "startTime"
+        }
+      },
+      "id": "cad513f8-2806-5659-85ef-fa4334823485",
+      "name": "Turnos de mañana",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Modo: una vez para todos los turnos de mañana. Arma un recordatorio por turno.\n// El teléfono va en la descripción del evento («Tel: 11 5555-0202»); el nombre, en el título.\nconst cfg = $('Configuración').first().json;\n\nfunction telefonoAR(t) {\n  let d = String(t || '').replace(/\\D/g, '');\n  if (!d) return '';\n  if (d.startsWith('00')) d = d.slice(2);\n  if (d.startsWith('54')) d = d.slice(2);\n  if (d.startsWith('9')) d = d.slice(1);\n  if (d.startsWith('0')) d = d.slice(1);\n  // Celulares viejos escritos con 15 después del código de área (11 15 5555-0202).\n  const conQuince = d.match(/^(11|[2368]\\d{1,3})15(\\d{6,8})$/);\n  if (conQuince && (conQuince[1] + conQuince[2]).length === 10) d = conQuince[1] + conQuince[2];\n  return d.length === 10 ? '549' + d : '';\n}\n\nconst salida = [];\nfor (const item of $input.all()) {\n  const e = item.json;\n  if (!e.id || e.status === 'cancelled') continue;\n  const titulo = String(e.summary || '');\n  if (/^✅|confirmad/i.test(titulo)) continue;            // ya confirmó\n  const desc = String(e.description || '').replace(/<[^>]+>/g, ' ');\n  const tel = telefonoAR(desc.match(/(?:tel[ée]fono|tel|cel|whatsapp)\\s*[:.]?\\s*([+\\d][\\d\\s\\-().]{7,})/i)?.[1]);\n  if (!tel) { salida.push({ json: { evento_id: e.id, titulo, sin_telefono: true } }); continue; }\n  const inicio = DateTime.fromISO(e.start?.dateTime || e.start?.date, { zone: cfg.zona_horaria });\n  const nombre = titulo.replace(/^turno\\s*[:\\-–]?\\s*/i, '').split(/[\\-–(|·]/)[0].trim().split(' ')[0] || 'Hola';\n  salida.push({ json: {\n    evento_id: e.id,\n    titulo,\n    telefono: tel,\n    nombre,\n    dia: inicio.setLocale('es').toFormat('cccc d'),\n    hora: e.start?.dateTime ? inicio.toFormat('HH:mm') : 'en el horario de atención',\n    fecha_turno: inicio.toISODate(),\n    sin_telefono: false,\n  } });\n}\nreturn salida;\n"
+      },
+      "id": "f9322883-30b5-5ca9-bcf8-a18ae512a141",
+      "name": "Armar recordatorios",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a6c4ca17-52ad-5c86-8e28-41c28dddff82",
+              "leftValue": "={{ $json.sin_telefono }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "0f295f55-67be-56ab-9dea-f1994b39a622",
+      "name": "¿Tiene teléfono?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "sendTemplate",
+        "phoneNumberId": "TU_PHONE_NUMBER_ID",
+        "recipientPhoneNumber": "={{ $json.telefono }}",
+        "template": "={{ $('Configuración').first().json.plantilla }}",
+        "components": {
+          "component": [
+            {
+              "type": "body",
+              "bodyParameters": {
+                "parameter": [
+                  {
+                    "type": "text",
+                    "text": "={{ $json.nombre }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $json.dia }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $json.hora }}"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "id": "f14f3e58-7c93-573f-bfb4-0d4ee472d8d2",
+      "name": "Mandar recordatorio",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        -80
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Configuración').first().json.planilla_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Recordatorios",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Enviado": "={{ $now.setZone('America/Argentina/Buenos_Aires').toFormat('yyyy-MM-dd HH:mm') }}",
+            "Teléfono": "={{ $('Armar recordatorios').item.json.telefono }}",
+            "Evento": "={{ $('Armar recordatorios').item.json.evento_id }}",
+            "Turno": "={{ $('Armar recordatorios').item.json.titulo }}",
+            "Fecha del turno": "={{ $('Armar recordatorios').item.json.fecha_turno }}",
+            "Estado": "Enviado"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Enviado",
+              "displayName": "Enviado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Teléfono",
+              "displayName": "Teléfono",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Evento",
+              "displayName": "Evento",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Turno",
+              "displayName": "Turno",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Fecha del turno",
+              "displayName": "Fecha del turno",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Estado",
+              "displayName": "Estado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e449b8ea-0193-5e87-bd79-b12f63366683",
+      "name": "Anotar envío",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1320,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Configuración').first().json.chat_dueno }}",
+        "text": "=⚠️ No le pude mandar el recordatorio a «{{ $('Armar recordatorios').item.json.titulo }}» ({{ $('Armar recordatorios').item.json.telefono }}). Escribile a mano.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "6199ddf0-43fe-50d2-bbf7-834451ff1b76",
+      "name": "Avisar: no salió",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Configuración').first().json.chat_dueno }}",
+        "text": "=📅 El turno «{{ $json.titulo }}» de mañana no tiene teléfono en la descripción: no le mandé recordatorio.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "60c10db4-d908-5e45-9e04-ad81b91fd18f",
+      "name": "Avisar: falta el teléfono",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Cuando el cliente contesta",
+        "width": 480,
+        "height": 120,
+        "color": 5
+      },
+      "id": "8c8a6d7a-6857-572f-868b-f73bac1bbada",
+      "name": "Nota 10",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -600,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "updates": [
+          "messages"
+        ],
+        "options": {}
+      },
+      "id": "7504b1b8-f584-539f-9aec-e4d9f140955c",
+      "name": "Contesta por WhatsApp",
+      "type": "n8n-nodes-base.whatsAppTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        520
+      ],
+      "webhookId": "21a9ab6e-d715-5b27-b588-552dd4759585"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "da18e73d-6572-50b2-89b0-4a3887fcc159",
+              "name": "planilla_id",
+              "value": "ID_DE_TU_GOOGLE_SHEET",
+              "type": "string"
+            },
+            {
+              "id": "b219c7cc-cae3-59b0-9580-0a905fefd1fe",
+              "name": "chat_dueno",
+              "value": "TU_CHAT_ID_DE_TELEGRAM",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "c8b270b9-d26d-506f-8225-43c5182ff699",
+      "name": "Configuración de respuestas",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Modo: una vez por cada aviso de WhatsApp. Entiende si el cliente confirma o quiere cambiar.\n// Los avisos de «entregado/leído» (statuses) no son respuestas y se ignoran.\nconst v = $json;\nconst msg = v.messages?.[0];\nif (!msg) return { json: { tipo: 'ignorar' } };\n\nconst texto = (msg.button?.text || msg.interactive?.button_reply?.title || msg.text?.body || '').trim();\nconst t = texto.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');\n\nlet tipo = 'otro';\nif (/reprogram|cambiar|no (voy a |vamos a )?(pued|poder|llego|llegar|ir)|no podre|otro dia|otra hora|posponer|postergar|cancel/.test(t)) tipo = 'reprograma';\nelse if (/^(si|sii+|ok|oka|dale|confirmo|confirmado|perfecto|listo|alli estare|ahi estare|voy|nos vemos)\\b|confirm/.test(t)) tipo = 'confirma';\n\nreturn { json: {\n  tipo,\n  telefono: msg.from,\n  nombre: v.contacts?.[0]?.profile?.name || '',\n  texto,\n} };\n"
+      },
+      "id": "336470ef-5c91-5677-aacd-d20301459bef",
+      "name": "Leer respuesta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "372d327e-5596-5a4e-89ed-55ec9259db8d",
+              "leftValue": "={{ $json.tipo }}",
+              "rightValue": "ignorar",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "b5f0c67e-cd84-5dfd-9141-130d655129c1",
+      "name": "¿Es una respuesta?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Configuración de respuestas').item.json.planilla_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Recordatorios",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Teléfono",
+              "lookupValue": "={{ $json.telefono }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "71d372e3-051e-5577-8ebb-ea3f7c6bbd8c",
+      "name": "Buscar su recordatorio",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        880,
+        520
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Modo: una vez para todos. De los recordatorios enviados a ese número, se queda con el último.\nconst r = $('Leer respuesta').first().json;\nconst filas = $input.all().map(i => i.json).filter(f => String(f['Teléfono']) === String(r.telefono));\nfilas.sort((a, b) => String(b['Enviado']).localeCompare(String(a['Enviado'])));\nconst f = filas[0];\nreturn [{ json: { ...r, evento_id: f?.['Evento'] || '', titulo: f?.['Turno'] || '', fecha_turno: f?.['Fecha del turno'] || '', hay_turno: Boolean(f) } }];\n"
+      },
+      "id": "b1678a69-1ae1-5c4f-affa-cc5910e26634",
+      "name": "Quedarse con el último",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "38a5c674-6df9-57c9-80d5-082b821b9d3f",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "confirma",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Confirma"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "5ea82610-eae0-551e-95c9-fd700b8de1b0",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "reprograma",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Quiere cambiar"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Otra cosa"
+        }
+      },
+      "id": "81882f74-b0cf-5c55-a01c-ea7fd509e83f",
+      "name": "¿Qué contestó?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1320,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "calendar": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "eventId": "={{ $json.evento_id }}",
+        "updateFields": {
+          "summary": "=✅ {{ $json.titulo }}"
+        }
+      },
+      "id": "61b9beb9-a304-5d06-ae60-e57f97696f43",
+      "name": "Marcar confirmado",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1560,
+        380
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "TU_PHONE_NUMBER_ID",
+        "recipientPhoneNumber": "={{ $('Quedarse con el último').item.json.telefono }}",
+        "textBody": "¡Genial, gracias por confirmar! Te esperamos 🙌",
+        "additionalFields": {}
+      },
+      "id": "9cb5663c-f911-5878-9fbf-c125cabd11c5",
+      "name": "Agradecer",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1780,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "TU_PHONE_NUMBER_ID",
+        "recipientPhoneNumber": "={{ $json.telefono }}",
+        "textBody": "No hay problema. ¿Qué otro día te queda cómodo? Así te lo reservo.",
+        "additionalFields": {}
+      },
+      "id": "ec31f98f-71ff-53e0-bb3f-1d00f48dfde8",
+      "name": "Contestar al que quiere cambiar",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1560,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Configuración de respuestas').first().json.chat_dueno }}",
+        "text": "=🔁 {{ $('Quedarse con el último').item.json.nombre || $('Quedarse con el último').item.json.telefono }} quiere cambiar el turno «{{ $('Quedarse con el último').item.json.titulo || 'sin turno anotado' }}». Dijo: «{{ $('Quedarse con el último').item.json.texto }}»",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "aa86ce04-4555-5a0d-a9cb-54fb4449f302",
+      "name": "Avisar: quiere cambiar",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1780,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Configuración de respuestas').first().json.chat_dueno }}",
+        "text": "=💬 {{ $json.nombre || $json.telefono }} contestó al recordatorio: «{{ $json.texto }}». Fijate si hace falta responderle.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "7a1612dc-2e7d-5b3b-8055-19034906bbf5",
+      "name": "Avisar: contestó otra cosa",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1560,
+        680
+      ]
+    }
+  ],
+  "connections": {
+    "Todos los días a las 10": {
+      "main": [
+        [
+          {
+            "node": "Configuración",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuración": {
+      "main": [
+        [
+          {
+            "node": "Turnos de mañana",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Turnos de mañana": {
+      "main": [
+        [
+          {
+            "node": "Armar recordatorios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar recordatorios": {
+      "main": [
+        [
+          {
+            "node": "¿Tiene teléfono?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mandar recordatorio": {
+      "main": [
+        [
+          {
+            "node": "Anotar envío",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Avisar: no salió",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Tiene teléfono?": {
+      "main": [
+        [
+          {
+            "node": "Mandar recordatorio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Avisar: falta el teléfono",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contesta por WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Configuración de respuestas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuración de respuestas": {
+      "main": [
+        [
+          {
+            "node": "Leer respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar su recordatorio": {
+      "main": [
+        [
+          {
+            "node": "Quedarse con el último",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quedarse con el último": {
+      "main": [
+        [
+          {
+            "node": "¿Qué contestó?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar confirmado": {
+      "main": [
+        [
+          {
+            "node": "Agradecer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contestar al que quiere cambiar": {
+      "main": [
+        [
+          {
+            "node": "Avisar: quiere cambiar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer respuesta": {
+      "main": [
+        [
+          {
+            "node": "¿Es una respuesta?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es una respuesta?": {
+      "main": [
+        [
+          {
+            "node": "Buscar su recordatorio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Qué contestó?": {
+      "main": [
+        [
+          {
+            "node": "Marcar confirmado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Contestar al que quiere cambiar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Avisar: contestó otra cosa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Argentina/Buenos_Aires"
+  },
+  "pinData": {},
+  "active": false,
+  "id": "6d6e563967335b",
+  "tags": [
+    {
+      "name": "WhatsApp"
+    },
+    {
+      "name": "Google Calendar"
+    },
+    {
+      "name": "Google Sheets"
+    },
+    {
+      "name": "Telegram"
+    }
+  ]
+}
